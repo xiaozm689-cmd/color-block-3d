@@ -212,7 +212,7 @@ function gateFor(b,x,z){
   if(z+b.h>ROWS)candidates.push(gates.find(g=>g.side==='bottom'&&centerX>=g.x-.15&&centerX<=g.x+g.span-.85));
   if(x<0)candidates.push(gates.find(g=>g.side==='left'&&centerZ>=g.z-.15&&centerZ<=g.z+g.span-.85));
   if(x+b.w>COLS)candidates.push(gates.find(g=>g.side==='right'&&centerZ>=g.z-.15&&centerZ<=g.z+g.span-.85));
-  if(z<4&&z+b.h>=4&&centerX>=1.8&&centerX<=3.2)candidates.push(gates.find(g=>g.side==='middle'&&g.count>0));
+  if(z>=4&&z<6&&centerX>=1.8&&centerX<=3.2)candidates.push(gates.find(g=>g.side==='middle'&&g.count>0&&Math.round(centerX)===g.x));
   return candidates.find(g=>g&&g.count>0&&(g.color==='cyan'||g.color===b.color));
 }
 function updateBlockPosition(b,x,z){
