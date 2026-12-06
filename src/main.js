@@ -1,9 +1,12 @@
 // Extracted from the user's supplied original HTML source; game behavior retained.
 import '../styles/main.css';
 import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {COLORS,LEVELS} from './config/levels.js';
 const CELL_SIZE=1.1;
-let scene,camera,renderer,raycaster,mouse,boardGroup,blocksGroup,particles=[];
+let scene,camera,renderer,controls,raycaster,mouse,boardGroup,blocksGroup,particles=[];
+const activePointers=new Set();
+let dragPointerId=null;
 let currentLevel=0,levelData,activeBlocks=[],gateMeshes=[],selectedBlock=null;
 const dragPlane=new THREE.Plane(new THREE.Vector3(0,1,0),-0.5);
 const dragOffset=new THREE.Vector3();
@@ -13,6 +16,7 @@ function initThree(){
  camera=new THREE.PerspectiveCamera(42,container.clientWidth/container.clientHeight,0.1,100);camera.position.set(0,12.5,7.5);camera.lookAt(0,0,0.4);
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setSize(container.clientWidth,container.clientHeight);renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));renderer.shadowMap.enabled=true;container.appendChild(renderer.domElement);
  scene.add(new THREE.AmbientLight(0xffffff,0.75));const dirLight=new THREE.DirectionalLight(0xffffff,0.75);dirLight.position.set(6,14,8);dirLight.castShadow=true;scene.add(dirLight);
+ controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,0,0.4);controls.enableDamping=true;controls.dampingFactor=0.08;controls.minDistance=4;controls.maxDistance=35;controls.minPolarAngle=0.05;controls.maxPolarAngle=Math.PI-0.05;controls.update();
  raycaster=new THREE.Raycaster();mouse=new THREE.Vector2();window.addEventListener('resize',onResize);
  const dom=renderer.domElement;dom.addEventListener('pointerdown',onPointerDown);window.addEventListener('pointermove',onPointerMove);window.addEventListener('pointerup',onPointerUp);window.addEventListener('pointercancel',onPointerUp);
  document.getElementById('restart-btn').addEventListener('click',()=>initLevel(currentLevel));document.getElementById('modal-btn').addEventListener('click',nextAction);
@@ -40,9 +44,9 @@ function eliminateBlock(block,gm){spawnParticles(block.mesh.position,COLORS[bloc
 function endGame(win){isGameOver=true;clearInterval(timerInterval);document.getElementById('modal-title').textContent=win?'恭喜过关！':'时间到！';document.getElementById('modal-desc').textContent=win?'剩余时间 '+timeLeft+' 秒':'未能在规定时间内清空积木';const btn=document.getElementById('modal-btn');btn.textContent=win?'下一关':'再试一次';btn.dataset.win=win?'1':'0';document.getElementById('overlay').style.display='flex';}
 function nextAction(){initLevel(document.getElementById('modal-btn').dataset.win==='1'?currentLevel+1:currentLevel);}
 function updateMouse(e){const r=renderer.domElement.getBoundingClientRect();mouse.x=((e.clientX-r.left)/r.width)*2-1;mouse.y=-((e.clientY-r.top)/r.height)*2+1;}
-function onPointerDown(e){if(isGameOver)return;updateMouse(e);raycaster.setFromCamera(mouse,camera);const hits=raycaster.intersectObjects(activeBlocks.map(b=>b.mesh.children[0]));if(hits.length){selectedBlock=hits[0].object.userData.block;selectedBlock.mesh.position.y=0.15;const p=new THREE.Vector3();raycaster.ray.intersectPlane(dragPlane,p);dragOffset.subVectors(selectedBlock.mesh.position,p);}}
-function onPointerMove(e){if(!selectedBlock||isGameOver)return;updateMouse(e);raycaster.setFromCamera(mouse,camera);const p=new THREE.Vector3();if(!raycaster.ray.intersectPlane(dragPlane,p))return;const target=p.add(dragOffset),ox=-(levelData.cols*CELL_SIZE)/2,oz=-(levelData.rows*CELL_SIZE)/2;const tx=Math.round((target.x-ox)/CELL_SIZE-selectedBlock.w/2),ty=Math.round((target.z-oz)/CELL_SIZE-selectedBlock.h/2);while(selectedBlock.x!==tx){const nx=selectedBlock.x+Math.sign(tx-selectedBlock.x);if(canPlaceAt(selectedBlock,nx,selectedBlock.y))selectedBlock.x=nx;else break;}while(selectedBlock.y!==ty){const ny=selectedBlock.y+Math.sign(ty-selectedBlock.y);if(canPlaceAt(selectedBlock,selectedBlock.x,ny))selectedBlock.y=ny;else break;}const pos=gridToWorld(selectedBlock.x,selectedBlock.y,selectedBlock.w,selectedBlock.h);selectedBlock.mesh.position.x=pos.x;selectedBlock.mesh.position.z=pos.z;checkGateExit(selectedBlock);}
-function onPointerUp(){if(selectedBlock){selectedBlock.mesh.position.y=0;selectedBlock=null;}}
+function onPointerDown(e){activePointers.add(e.pointerId);if(isGameOver)return;if(e.pointerType==='touch'&&activePointers.size>1){if(selectedBlock)selectedBlock.mesh.position.y=0;selectedBlock=null;dragPointerId=null;controls.enabled=true;return;}updateMouse(e);raycaster.setFromCamera(mouse,camera);const hits=raycaster.intersectObjects(activeBlocks.map(b=>b.mesh.children[0]));if(hits.length){selectedBlock=hits[0].object.userData.block;dragPointerId=e.pointerId;controls.enabled=false;selectedBlock.mesh.position.y=0.15;const p=new THREE.Vector3();raycaster.ray.intersectPlane(dragPlane,p);dragOffset.subVectors(selectedBlock.mesh.position,p);}}
+function onPointerMove(e){if(!selectedBlock||isGameOver||e.pointerId!==dragPointerId)return;updateMouse(e);raycaster.setFromCamera(mouse,camera);const p=new THREE.Vector3();if(!raycaster.ray.intersectPlane(dragPlane,p))return;const target=p.add(dragOffset),ox=-(levelData.cols*CELL_SIZE)/2,oz=-(levelData.rows*CELL_SIZE)/2;const tx=Math.round((target.x-ox)/CELL_SIZE-selectedBlock.w/2),ty=Math.round((target.z-oz)/CELL_SIZE-selectedBlock.h/2);while(selectedBlock.x!==tx){const nx=selectedBlock.x+Math.sign(tx-selectedBlock.x);if(canPlaceAt(selectedBlock,nx,selectedBlock.y))selectedBlock.x=nx;else break;}while(selectedBlock.y!==ty){const ny=selectedBlock.y+Math.sign(ty-selectedBlock.y);if(canPlaceAt(selectedBlock,selectedBlock.x,ny))selectedBlock.y=ny;else break;}const pos=gridToWorld(selectedBlock.x,selectedBlock.y,selectedBlock.w,selectedBlock.h);selectedBlock.mesh.position.x=pos.x;selectedBlock.mesh.position.z=pos.z;checkGateExit(selectedBlock);}
+function onPointerUp(e){activePointers.delete(e.pointerId);if(selectedBlock&&e.pointerId===dragPointerId){selectedBlock.mesh.position.y=0;selectedBlock=null;dragPointerId=null;}if(activePointers.size===0)controls.enabled=true;}
 function onResize(){const c=document.getElementById('canvas-container');camera.aspect=c.clientWidth/c.clientHeight;camera.updateProjectionMatrix();renderer.setSize(c.clientWidth,c.clientHeight);}
 let lastTime=performance.now();function animate(){requestAnimationFrame(animate);const now=performance.now(),dt=(now-lastTime)/1000;lastTime=now;for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.vel.y-=15*dt;p.mesh.position.addScaledVector(p.vel,dt);p.mesh.rotation.x+=6*dt;p.mesh.rotation.y+=6*dt;p.mesh.scale.setScalar(Math.max(0,p.life/0.6));if(p.life<=0){scene.remove(p.mesh);particles.splice(i,1);}}renderer.render(scene,camera);}
 initThree();
