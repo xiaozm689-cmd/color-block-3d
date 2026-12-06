@@ -27,6 +27,7 @@ export class HUD {
       ? `剩余时间 ${timeLeft} 秒`
       : '未能在规定时间内清空积木';
     this.button.textContent = win ? '下一关' : '再试一次';
+    this.button.dataset.win = win ? '1' : '0';
     this.overlay.classList.remove('hidden');
   }
 }
