@@ -1,24 +1,25 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>3D 彩色积木滑动消除</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#9ec5ff">
+  <title>3D 彩色积木滑动消除</title>
 </head>
 <body>
-<div id="hud">
-  <div class="badge" id="level-label">关卡 1</div>
-  <div class="timer-box">⏱ <span id="timer-label">01:15</span></div>
-  <button class="btn-restart" id="restart-btn">重置</button>
-</div>
-<div id="canvas-container"></div>
-<div id="overlay" class="hidden">
-  <div class="modal">
-    <h2 id="modal-title">过关！</h2>
-    <p id="modal-desc">所有积木已成功消除</p>
-    <button id="modal-btn">下一关</button>
+  <div id="hud">
+    <div class="badge" id="level-label">关卡 1</div>
+    <div class="timer-box">⏱ <span id="timer-label">01:15</span></div>
+    <button class="btn-restart" id="restart-btn">重置</button>
   </div>
-</div>
-<script type="module" src="./src/main.js"></script>
+  <div id="canvas-container"></div>
+  <div id="overlay">
+    <div class="modal">
+      <h2 id="modal-title">过关！</h2>
+      <p id="modal-desc">所有积木已成功消除</p>
+      <button id="modal-btn">下一关</button>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>
