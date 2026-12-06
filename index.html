@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#c9ddff">
+  <title>彩色积木 3D</title>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="hud">
+    <div class="topbar">
+      <div class="level-pill"><small>LEVEL</small><strong id="level">1</strong></div>
+      <div class="time-pill"><small>TIME</small><strong id="time">01:15</strong></div>
+      <button id="restart" class="square-btn" aria-label="重新开始">↻</button>
+      <button id="pause" class="square-btn" aria-label="暂停">Ⅱ</button>
+    </div>
+    <div class="coins"><span>🪙</span><b id="coins">100</b></div>
+    <div id="gate-labels"></div>
+    <div class="bottom-tools">
+      <button class="tool" data-tool="freeze"><span>❄️</span><b>1</b></button>
+      <button class="tool" data-tool="hint"><span>💡</span><b>＋</b></button>
+      <button class="tool" data-tool="clear"><span>💥</span><b>＋</b></button>
+      <button class="tool" data-tool="shuffle"><span>🌀</span><b>2</b></button>
+    </div>
+  </div>
+  <div id="overlay" class="hidden">
+    <div class="dialog">
+      <h2 id="overlay-title">暂停</h2>
+      <p id="overlay-text">游戏已暂停</p>
+      <button id="overlay-action">继续游戏</button>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
