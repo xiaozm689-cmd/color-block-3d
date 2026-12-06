@@ -174,7 +174,7 @@ function endGame(win) {
   $('overlay-action').dataset.win=win?'1':'0';
   $('overlay').classList.remove('hidden');
 }
-function nextAction(){initLevel($('overlay-action').dataset.win==='1'?currentLevel+1:currentLevel);}
+function nextAction(){if($('overlay-action').dataset.win==='pause'){togglePause();return;}initLevel($('overlay-action').dataset.win==='1'?currentLevel+1:currentLevel);}
 function togglePause() {
   if(isGameOver)return;
   isPaused=!isPaused;
