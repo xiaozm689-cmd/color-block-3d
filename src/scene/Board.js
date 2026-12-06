@@ -1,45 +1,154 @@
 import * as THREE from 'three';
-import { COLORS } from '../config/levels.js';
-const CELL=1.1;
-export const cellSize=CELL;
-export function gridToWorld(level,x,y,w=1,h=1){
- const ox=-(level.cols*CELL)/2,oz=-(level.rows*CELL)/2;
- return new THREE.Vector3(ox+(x+w/2)*CELL,0,oz+(y+h/2)*CELL);
+import { COLORS, CELL_SIZE } from '../config/levels.js';
+
+export function gridToWorld(level, gx, gy, w = 1, h = 1) {
+  const offsetX = -(level.cols * CELL_SIZE) / 2;
+  const offsetZ = -(level.rows * CELL_SIZE) / 2;
+  return new THREE.Vector3(
+    offsetX + (gx + w / 2) * CELL_SIZE,
+    0,
+    offsetZ + (gy + h / 2) * CELL_SIZE
+  );
 }
-export function createBoard(level){
- const group=new THREE.Group(),bw=level.cols*CELL,bh=level.rows*CELL;
- const base=new THREE.Mesh(new THREE.BoxGeometry(bw+.8,.5,bh+.8),new THREE.MeshStandardMaterial({color:0x334155,roughness:.75}));
- base.position.y=-.3;base.receiveShadow=true;group.add(base);
- for(let y=0;y<level.rows;y++)for(let x=0;x<level.cols;x++){
-  const p=gridToWorld(level,x,y);
-  const blocked=level.blocked.some(c=>c.x===x&&c.y===y);
-  const tile=new THREE.Mesh(new THREE.BoxGeometry(CELL*.94,blocked?.72:.08,CELL*.94),new THREE.MeshStandardMaterial({color:blocked?0x1e293b:0x64748b,roughness:.8}));
-  tile.position.set(p.x,blocked?.32:-.02,p.z);tile.receiveShadow=true;group.add(tile);
- }
- const t=.35,h=.75,mat=new THREE.MeshStandardMaterial({color:0x1e293b});
- const borders=[{w:bw+t*2,d:t,x:0,z:-bh/2-t/2},{w:bw+t*2,d:t,x:0,z:bh/2+t/2},{w:t,d:bh,x:-bw/2-t/2,z:0},{w:t,d:bh,x:bw/2+t/2,z:0}];
- for(const b of borders){const m=new THREE.Mesh(new THREE.BoxGeometry(b.w,h,b.d),mat);m.position.set(b.x,.25,b.z);group.add(m);}
- const gates=[];
- for(const gate of level.gates){
-  const g=new THREE.Group(),color=COLORS[gate.color],material=new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.22});
-  const p=gate.side==='top'?gridToWorld(level,gate.pos,-.45,gate.len,1):gate.side==='bottom'?gridToWorld(level,gate.pos,level.rows-.55,gate.len,1):gate.side==='left'?gridToWorld(level,-.45,gate.pos,1,gate.len):gridToWorld(level,level.cols-.55,gate.pos,1,gate.len);
-  const mesh=new THREE.Mesh(gate.side==='top'||gate.side==='bottom'?new THREE.BoxGeometry(gate.len*CELL*.95,.82,.42):new THREE.BoxGeometry(.42,.82,gate.len*CELL*.95),material);
-  mesh.position.set(p.x,.3,p.z);g.add(mesh);
-  const label=makeLabel(gate.count);label.position.set(p.x,.95,p.z);g.add(label);group.add(g);
-  gates.push({data:gate,mesh,label,group:g});
- }
- return {group,gates};
+
+export function createTextSprite(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 10;
+  ctx.font = 'bold 72px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.strokeText(String(text), 64, 64);
+  ctx.fillText(String(text), 64, 64);
+  const texture = new THREE.CanvasTexture(canvas);
+  const material = new THREE.SpriteMaterial({ map: texture, depthTest: false });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(0.85, 0.85, 1);
+  return sprite;
 }
-function makeLabel(value){
- const c=document.createElement('canvas');c.width=128;c.height=128;const ctx=c.getContext('2d');
- ctx.font='bold 72px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=10;ctx.strokeStyle='#0f172a';ctx.fillStyle='#fff';ctx.strokeText(String(value),64,64);ctx.fillText(String(value),64,64);
- const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false}));sprite.scale.set(.85,.85,1);return sprite;
+
+export function createBoard(levelData) {
+  const group = new THREE.Group();
+  const gates = [];
+  const boardWidth = levelData.cols * CELL_SIZE;
+  const boardHeight = levelData.rows * CELL_SIZE;
+
+  const base = new THREE.Mesh(
+    new THREE.BoxGeometry(boardWidth + 0.8, 0.5, boardHeight + 0.8),
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 })
+  );
+  base.position.y = -0.3;
+  base.receiveShadow = true;
+  group.add(base);
+
+  for (let y = 0; y < levelData.rows; y++) {
+    for (let x = 0; x < levelData.cols; x++) {
+      const blocked = levelData.blocked.some(cell => cell.x === x && cell.y === y);
+      const pos = gridToWorld(levelData, x, y);
+      if (blocked) {
+        const wall = new THREE.Mesh(
+          new THREE.BoxGeometry(CELL_SIZE, 0.75, CELL_SIZE),
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+        );
+        wall.position.set(pos.x, 0.25, pos.z);
+        group.add(wall);
+      } else {
+        const tile = new THREE.Mesh(
+          new THREE.BoxGeometry(CELL_SIZE * 0.94, 0.08, CELL_SIZE * 0.94),
+          new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 })
+        );
+        tile.position.set(pos.x, -0.02, pos.z);
+        tile.receiveShadow = true;
+        group.add(tile);
+      }
+    }
+  }
+
+  const wallThickness = 0.35;
+  const wallHeight = 0.75;
+  const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+  const borders = [
+    { w: boardWidth + wallThickness * 2, d: wallThickness, x: 0, z: -boardHeight / 2 - wallThickness / 2 },
+    { w: boardWidth + wallThickness * 2, d: wallThickness, x: 0, z: boardHeight / 2 + wallThickness / 2 },
+    { w: wallThickness, d: boardHeight, x: -boardWidth / 2 - wallThickness / 2, z: 0 },
+    { w: wallThickness, d: boardHeight, x: boardWidth / 2 + wallThickness / 2, z: 0 }
+  ];
+  borders.forEach(border => {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(border.w, wallHeight, border.d),
+      wallMaterial
+    );
+    mesh.position.set(border.x, 0.25, border.z);
+    group.add(mesh);
+  });
+
+  levelData.gates.forEach(gate => {
+    const gateGroup = new THREE.Group();
+    const color = COLORS[gate.color];
+    const material = new THREE.MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0.35
+    });
+    let mesh;
+    let pos;
+    if (gate.side === 'top' || gate.side === 'bottom') {
+      pos = gridToWorld(levelData, gate.pos, gate.side === 'top' ? -0.45 : levelData.rows - 0.55, gate.len, 1);
+      mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(gate.len * CELL_SIZE * 0.95, 0.82, 0.42),
+        material
+      );
+    } else {
+      pos = gridToWorld(levelData, gate.side === 'left' ? -0.45 : levelData.cols - 0.55, gate.pos, 1, gate.len);
+      mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.82, gate.len * CELL_SIZE * 0.95),
+        material
+      );
+    }
+    mesh.position.set(pos.x, 0.3, pos.z);
+    gateGroup.add(mesh);
+    const sprite = createTextSprite(gate.count);
+    sprite.position.set(pos.x, 0.95, pos.z);
+    gateGroup.add(sprite);
+    group.add(gateGroup);
+    gates.push({ gate, mesh, sprite, group: gateGroup });
+  });
+
+  return { group, gates };
 }
-export function createBlockMesh(block){
- const group=new THREE.Group(),mat=new THREE.MeshStandardMaterial({color:COLORS[block.color],roughness:.32,metalness:.02});
- const body=new THREE.Mesh(new THREE.BoxGeometry(block.w*CELL-.08,.65,block.h*CELL-.08),mat);
- body.position.y=.325;body.castShadow=true;body.receiveShadow=true;group.add(body);
- const studGeo=new THREE.CylinderGeometry(.22,.22,.14,16);
- for(let x=0;x<block.w;x++)for(let y=0;y<block.h;y++){const stud=new THREE.Mesh(studGeo,mat);stud.position.set((x-(block.w-1)/2)*CELL,.7,(y-(block.h-1)/2)*CELL);stud.castShadow=true;group.add(stud);}
- return group;
+
+export function createBlockMesh(block) {
+  const group = new THREE.Group();
+  const material = new THREE.MeshStandardMaterial({
+    color: COLORS[block.color],
+    roughness: 0.3,
+    metalness: 0.05
+  });
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(block.w * CELL_SIZE - 0.08, 0.65, block.h * CELL_SIZE - 0.08),
+    material
+  );
+  body.position.y = 0.325;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  const studGeometry = new THREE.CylinderGeometry(0.22, 0.22, 0.14, 16);
+  for (let sx = 0; sx < block.w; sx++) {
+    for (let sz = 0; sz < block.h; sz++) {
+      const stud = new THREE.Mesh(studGeometry, material);
+      stud.position.set(
+        (sx - (block.w - 1) / 2) * CELL_SIZE,
+        0.7,
+        (sz - (block.h - 1) / 2) * CELL_SIZE
+      );
+      stud.castShadow = true;
+      group.add(stud);
+    }
+  }
+  return group;
 }
