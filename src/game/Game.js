@@ -25,6 +25,7 @@ export class Game {
     this.dragOffset = new THREE.Vector3();
     this.raycaster = new THREE.Raycaster();
     this.mouse = new THREE.Vector2();
+    this.lastTime = performance.now();
     this.timeLeft = 0;
     this.timerInterval = null;
     this.isGameOver = false;
@@ -91,7 +92,7 @@ export class Game {
   }
 
   nextAction() {
-    const won = this.hud.button.textContent === '下一关';
+    const won = this.hud.button.dataset.win === '1';
     this.initLevel(won ? this.currentLevel + 1 : this.currentLevel);
   }
 
@@ -206,7 +207,10 @@ export class Game {
 
   animate() {
     requestAnimationFrame(() => this.animate());
-    this.particles.update(1 / 60);
+    const now = performance.now();
+    const dt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    this.particles.update(dt);
     this.renderer.render(this.scene, this.camera);
   }
 
