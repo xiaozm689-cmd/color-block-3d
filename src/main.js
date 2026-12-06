@@ -1,3 +1,4 @@
+import '../styles/main.css';
 import * as THREE from 'three';
 import {COLORS,LEVELS} from './config/levels.js';
 const CELL_SIZE=1.1;
