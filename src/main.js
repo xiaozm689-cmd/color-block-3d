@@ -1,7 +1,46 @@
-import '../styles/main.css';
-import { Game } from './game/Game.js';
-
-const container = document.getElementById('canvas-container');
-const game = new Game(container);
-game.start();
-window.addEventListener('beforeunload', () => game.dispose());
+import * as THREE from 'three';
+import {COLORS,LEVELS} from './config/levels.js';
+const CELL_SIZE=1.1;
+let scene,camera,renderer,raycaster,mouse,boardGroup,blocksGroup,particles=[];
+let currentLevel=0,levelData,activeBlocks=[],gateMeshes=[],selectedBlock=null;
+const dragPlane=new THREE.Plane(new THREE.Vector3(0,1,0),-0.5);
+const dragOffset=new THREE.Vector3();
+let timeLeft=0,timerInterval=null,isGameOver=false;
+function initThree(){
+ const container=document.getElementById('canvas-container');scene=new THREE.Scene();
+ camera=new THREE.PerspectiveCamera(42,container.clientWidth/container.clientHeight,0.1,100);camera.position.set(0,12.5,7.5);camera.lookAt(0,0,0.4);
+ renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setSize(container.clientWidth,container.clientHeight);renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));renderer.shadowMap.enabled=true;container.appendChild(renderer.domElement);
+ scene.add(new THREE.AmbientLight(0xffffff,0.75));const dirLight=new THREE.DirectionalLight(0xffffff,0.75);dirLight.position.set(6,14,8);dirLight.castShadow=true;scene.add(dirLight);
+ raycaster=new THREE.Raycaster();mouse=new THREE.Vector2();window.addEventListener('resize',onResize);
+ const dom=renderer.domElement;dom.addEventListener('pointerdown',onPointerDown);window.addEventListener('pointermove',onPointerMove);window.addEventListener('pointerup',onPointerUp);window.addEventListener('pointercancel',onPointerUp);
+ document.getElementById('restart-btn').addEventListener('click',()=>initLevel(currentLevel));document.getElementById('modal-btn').addEventListener('click',nextAction);
+ initLevel(0);animate();
+}
+function createTextSprite(text){const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.strokeStyle='#0f172a';ctx.lineWidth=10;ctx.font='bold 72px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.strokeText(text,64,64);ctx.fillText(text,64,64);const tex=new THREE.CanvasTexture(canvas);const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false}));sprite.scale.set(0.85,0.85,1);return sprite;}
+function gridToWorld(gx,gy,w=1,h=1){const ox=-(levelData.cols*CELL_SIZE)/2,oz=-(levelData.rows*CELL_SIZE)/2;return new THREE.Vector3(ox+(gx+w/2)*CELL_SIZE,0,oz+(gy+h/2)*CELL_SIZE);}
+function initLevel(idx){
+ currentLevel=idx%LEVELS.length;levelData=JSON.parse(JSON.stringify(LEVELS[currentLevel]));isGameOver=false;document.getElementById('overlay').style.display='none';document.getElementById('level-label').textContent='关卡 '+(currentLevel+1);
+ if(boardGroup)scene.remove(boardGroup);if(blocksGroup)scene.remove(blocksGroup);boardGroup=new THREE.Group();blocksGroup=new THREE.Group();scene.add(boardGroup,blocksGroup);activeBlocks=[];gateMeshes=[];
+ const bw=levelData.cols*CELL_SIZE,bh=levelData.rows*CELL_SIZE;
+ const base=new THREE.Mesh(new THREE.BoxGeometry(bw+0.8,0.5,bh+0.8),new THREE.MeshStandardMaterial({color:0x334155,roughness:0.7}));base.position.y=-0.3;base.receiveShadow=true;boardGroup.add(base);
+ for(let y=0;y<levelData.rows;y++)for(let x=0;x<levelData.cols;x++){const blocked=levelData.blocked.some(b=>b.x===x&&b.y===y),pos=gridToWorld(x,y);const tile=new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE*(blocked?1:0.94),blocked?0.75:0.08,CELL_SIZE*(blocked?1:0.94)),new THREE.MeshStandardMaterial({color:blocked?0x1e293b:0x64748b,roughness:blocked?0.6:0.8}));tile.position.set(pos.x,blocked?0.25:-0.02,pos.z);tile.receiveShadow=!blocked;boardGroup.add(tile);}
+ const wt=0.35,wh=0.75,wm=new THREE.MeshStandardMaterial({color:0x1e293b});const borders=[{w:bw+wt*2,d:wt,x:0,z:-bh/2-wt/2},{w:bw+wt*2,d:wt,x:0,z:bh/2+wt/2},{w:wt,d:bh,x:-bw/2-wt/2,z:0},{w:wt,d:bh,x:bw/2+wt/2,z:0}];for(const b of borders){const m=new THREE.Mesh(new THREE.BoxGeometry(b.w,wh,b.d),wm);m.position.set(b.x,0.25,b.z);boardGroup.add(m);}
+ levelData.gates.forEach(g=>{const group=new THREE.Group(),color=COLORS[g.color],mat=new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:0.35});let mesh,pos;if(g.side==='top'||g.side==='bottom'){pos=gridToWorld(g.pos,g.side==='top'?-0.45:levelData.rows-0.55,g.len,1);mesh=new THREE.Mesh(new THREE.BoxGeometry(g.len*CELL_SIZE*0.95,0.82,0.42),mat);}else{pos=gridToWorld(g.side==='left'?-0.45:levelData.cols-0.55,g.pos,1,g.len);mesh=new THREE.Mesh(new THREE.BoxGeometry(0.42,0.82,g.len*CELL_SIZE*0.95),mat);}mesh.position.set(pos.x,0.3,pos.z);group.add(mesh);const sprite=createTextSprite(String(g.count));sprite.position.set(pos.x,0.95,pos.z);group.add(sprite);boardGroup.add(group);gateMeshes.push({gate:g,mesh,sprite,group});});
+ levelData.blocks.forEach((b,id)=>{const group=new THREE.Group(),mat=new THREE.MeshStandardMaterial({color:COLORS[b.color],roughness:0.3,metalness:0.05});const body=new THREE.Mesh(new THREE.BoxGeometry(b.w*CELL_SIZE-0.08,0.65,b.h*CELL_SIZE-0.08),mat);body.position.y=0.325;body.castShadow=true;body.receiveShadow=true;group.add(body);const studGeo=new THREE.CylinderGeometry(0.22,0.22,0.14,16);for(let sx=0;sx<b.w;sx++)for(let sz=0;sz<b.h;sz++){const stud=new THREE.Mesh(studGeo,mat);stud.position.set((sx-(b.w-1)/2)*CELL_SIZE,0.7,(sz-(b.h-1)/2)*CELL_SIZE);stud.castShadow=true;group.add(stud);}group.position.copy(gridToWorld(b.x,b.y,b.w,b.h));blocksGroup.add(group);const obj={...b,id,mesh:group};body.userData.block=obj;activeBlocks.push(obj);});
+ clearInterval(timerInterval);timeLeft=levelData.time;updateTimerUI();timerInterval=setInterval(()=>{if(isGameOver)return;timeLeft--;updateTimerUI();if(timeLeft<=0)endGame(false);},1000);
+}
+function updateTimerUI(){document.getElementById('timer-label').textContent=String(Math.floor(timeLeft/60)).padStart(2,'0')+':'+String(timeLeft%60).padStart(2,'0');}
+function isCellOccupied(x,y,ignore){if(x<0||y<0||x>=levelData.cols||y>=levelData.rows||levelData.blocked.some(b=>b.x===x&&b.y===y))return true;for(const b of activeBlocks){if(b===ignore)continue;if(x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h)return true;}return false;}
+function canPlaceAt(block,x,y){for(let dx=0;dx<block.w;dx++)for(let dy=0;dy<block.h;dy++)if(isCellOccupied(x+dx,y+dy,block))return false;return true;}
+function checkGateExit(block){for(const gm of gateMeshes){const g=gm.gate;if(g.count<=0)continue;const match=g.color===block.color||g.color==='cyan';if(!match)continue;let aligned=false;if(g.side==='top'&&block.y===0)aligned=block.x>=g.pos&&block.x+block.w<=g.pos+g.len;else if(g.side==='bottom'&&block.y+block.h===levelData.rows)aligned=block.x>=g.pos&&block.x+block.w<=g.pos+g.len;else if(g.side==='left'&&block.x===0)aligned=block.y>=g.pos&&block.y+block.h<=g.pos+g.len;else if(g.side==='right'&&block.x+block.w===levelData.cols)aligned=block.y>=g.pos&&block.y+block.h<=g.pos+g.len;if(aligned){eliminateBlock(block,gm);return true;}}return false;}
+function spawnParticles(pos,color){const geo=new THREE.BoxGeometry(0.22,0.22,0.22),mat=new THREE.MeshStandardMaterial({color});for(let i=0;i<18;i++){const p=new THREE.Mesh(geo,mat);p.position.copy(pos);p.position.y+=0.4;const vel=new THREE.Vector3((Math.random()-0.5)*6,Math.random()*5+2,(Math.random()-0.5)*6);scene.add(p);particles.push({mesh:p,vel,life:0.6});}}
+function eliminateBlock(block,gm){spawnParticles(block.mesh.position,COLORS[block.color]);blocksGroup.remove(block.mesh);activeBlocks=activeBlocks.filter(b=>b!==block);selectedBlock=null;gm.gate.count--;gm.group.remove(gm.sprite);if(gm.gate.count>0){gm.sprite=createTextSprite(String(gm.gate.count));gm.sprite.position.set(gm.mesh.position.x,0.95,gm.mesh.position.z);gm.group.add(gm.sprite);}else{gm.mesh.material.color.setHex(0x475569);gm.mesh.material.emissiveIntensity=0;}if(activeBlocks.length===0)endGame(true);}
+function endGame(win){isGameOver=true;clearInterval(timerInterval);document.getElementById('modal-title').textContent=win?'恭喜过关！':'时间到！';document.getElementById('modal-desc').textContent=win?'剩余时间 '+timeLeft+' 秒':'未能在规定时间内清空积木';const btn=document.getElementById('modal-btn');btn.textContent=win?'下一关':'再试一次';btn.dataset.win=win?'1':'0';document.getElementById('overlay').style.display='flex';}
+function nextAction(){initLevel(document.getElementById('modal-btn').dataset.win==='1'?currentLevel+1:currentLevel);}
+function updateMouse(e){const r=renderer.domElement.getBoundingClientRect();mouse.x=((e.clientX-r.left)/r.width)*2-1;mouse.y=-((e.clientY-r.top)/r.height)*2+1;}
+function onPointerDown(e){if(isGameOver)return;updateMouse(e);raycaster.setFromCamera(mouse,camera);const hits=raycaster.intersectObjects(activeBlocks.map(b=>b.mesh.children[0]));if(hits.length){selectedBlock=hits[0].object.userData.block;selectedBlock.mesh.position.y=0.15;const p=new THREE.Vector3();raycaster.ray.intersectPlane(dragPlane,p);dragOffset.subVectors(selectedBlock.mesh.position,p);}}
+function onPointerMove(e){if(!selectedBlock||isGameOver)return;updateMouse(e);raycaster.setFromCamera(mouse,camera);const p=new THREE.Vector3();if(!raycaster.ray.intersectPlane(dragPlane,p))return;const target=p.add(dragOffset),ox=-(levelData.cols*CELL_SIZE)/2,oz=-(levelData.rows*CELL_SIZE)/2;const tx=Math.round((target.x-ox)/CELL_SIZE-selectedBlock.w/2),ty=Math.round((target.z-oz)/CELL_SIZE-selectedBlock.h/2);while(selectedBlock.x!==tx){const nx=selectedBlock.x+Math.sign(tx-selectedBlock.x);if(canPlaceAt(selectedBlock,nx,selectedBlock.y))selectedBlock.x=nx;else break;}while(selectedBlock.y!==ty){const ny=selectedBlock.y+Math.sign(ty-selectedBlock.y);if(canPlaceAt(selectedBlock,selectedBlock.x,ny))selectedBlock.y=ny;else break;}const pos=gridToWorld(selectedBlock.x,selectedBlock.y,selectedBlock.w,selectedBlock.h);selectedBlock.mesh.position.x=pos.x;selectedBlock.mesh.position.z=pos.z;checkGateExit(selectedBlock);}
+function onPointerUp(){if(selectedBlock){selectedBlock.mesh.position.y=0;selectedBlock=null;}}
+function onResize(){const c=document.getElementById('canvas-container');camera.aspect=c.clientWidth/c.clientHeight;camera.updateProjectionMatrix();renderer.setSize(c.clientWidth,c.clientHeight);}
+let lastTime=performance.now();function animate(){requestAnimationFrame(animate);const now=performance.now(),dt=(now-lastTime)/1000;lastTime=now;for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.vel.y-=15*dt;p.mesh.position.addScaledVector(p.vel,dt);p.mesh.rotation.x+=6*dt;p.mesh.rotation.y+=6*dt;p.mesh.scale.setScalar(Math.max(0,p.life/0.6));if(p.life<=0){scene.remove(p.mesh);particles.splice(i,1);}}renderer.render(scene,camera);}
+initThree();
