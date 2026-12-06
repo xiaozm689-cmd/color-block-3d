@@ -1,9 +1,35 @@
 # 3D 彩色积木滑动消除
 
-基于 Vite + Three.js 的独立项目。HTML 仅保留页面结构，游戏逻辑、场景、关卡、UI、特效均拆分在 `src/`。
+将原始单文件 HTML 游戏按职责拆分为独立文件。游戏关卡数据、3D 棋盘和积木模型、逐格碰撞移动、出口消除、倒计时及粒子效果均保留原源码中的实现逻辑。
 
-## 运行
-需要 Node.js 18 或更高版本：
+## 项目结构
+
+```text
+color-block-3d/
+├── index.html
+├── package.json
+├── vite.config.js
+├── styles/
+│   └── main.css
+└── src/
+    ├── main.js
+    ├── config/
+    │   └── levels.js
+    ├── scene/
+    │   ├── Scene.js
+    │   └── Board.js
+    ├── game/
+    │   ├── Game.js
+    │   └── Collision.js
+    ├── effects/
+    │   └── Particles.js
+    └── ui/
+        └── HUD.js
+```
+
+## 依赖与运行
+
+Three.js 使用原源码说明的 r128（npm 版本 0.128.0）。本地开发需要 Node.js 18 或更高版本：
 
 ```bash
 npm install
@@ -11,12 +37,10 @@ npm run dev
 ```
 
 ## 构建
+
 ```bash
 npm run build
 npm run preview
 ```
 
-## 操作
-- 单指/鼠标拖动积木，按网格移动。
-- 对应颜色积木移动到相同颜色出口即可消除。
-- 重置按钮重新开始当前关卡；通关后进入下一关。
+GitHub Actions 会在推送到 main 分支后自动构建并部署 GitHub Pages。
