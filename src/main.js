@@ -1,4 +1,5 @@
-// Extracted from the user's supplied original HTML source; game behavior retained.\nimport '../styles/main.css';
+// Extracted from the user's supplied original HTML source; game behavior retained.
+import '../styles/main.css';
 import * as THREE from 'three';
 import {COLORS,LEVELS} from './config/levels.js';
 const CELL_SIZE=1.1;
