@@ -1,301 +1,243 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { PALETTE, cloneLevel, LEVELS } from './config/levels.js';
+import { COLORS, LEVELS, cloneLevel } from './config/levels.js';
 import '../styles/main.css';
 
-const CELL=1, COLS=6, ROWS=8;
-const worldX=x=>x-COLS/2+0.5;
-const worldZ=z=>z-ROWS/2+0.5;
-const shapeCell=(x,z)=>{
-  if(x<0||x>=COLS||z<0||z>=ROWS)return false;
-  if(z<=1)return x>=1&&x<=5;
-  if(z<=3)return true;
-  if(z<=5)return x>=1&&x<=4;
-  return x>=1&&x<=5;
-};
-let scene,camera,renderer,controls,raycaster,dragPlane;
-let blocks=[],gates=[],selected=null,dragPointer=null,exitCandidate=null;
-let levelIndex=0,levelData,seconds=75,timerId=null,paused=false,coins=100;
-const pointerIds=new Set();
-const gameRoot=document.querySelector('#game');
+let scene, camera, renderer, raycaster, dragPlane;
+let boardGroup, blocksGroup, particles=[];
+let currentLevel=0, levelData, activeBlocks=[], gateMeshes=[];
+let selectedBlock=null, dragOffset=new THREE.Vector3();
+let timeLeft=0, timerInterval=null, isGameOver=false, isPaused=false;
+const CELL_SIZE=1.1;
 const $=id=>document.getElementById(id);
-const clock=new THREE.Clock();
 
-function init(){
+function gridToWorld(gx,gy,w=1,h=1) {
+  const ox=-(levelData.cols*CELL_SIZE)/2;
+  const oz=-(levelData.rows*CELL_SIZE)/2;
+  return new THREE.Vector3(ox+(gx+w/2)*CELL_SIZE,0,oz+(gy+h/2)*CELL_SIZE);
+}
+function initThree() {
+  const container=$('game');
   scene=new THREE.Scene();
-  scene.background=new THREE.Color(0xcfe0ff);
-  scene.fog=new THREE.Fog(0xcfe0ff,18,35);
-  camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,100);
-  camera.position.set(0,14,13);
-  camera.lookAt(0,0,0);
-  renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});
-  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-  renderer.setSize(innerWidth,innerHeight);
+  scene.background=new THREE.Color(0x9ec5ff);
+  camera=new THREE.PerspectiveCamera(42,container.clientWidth/container.clientHeight,0.1,100);
+  camera.position.set(0,12.5,7.5); camera.lookAt(0,0,0.4);
+  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+  renderer.setSize(container.clientWidth,container.clientHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-  renderer.outputColorSpace=THREE.SRGBColorSpace;
-  renderer.toneMapping=THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.12;
-  gameRoot.appendChild(renderer.domElement);
-  controls=new OrbitControls(camera,renderer.domElement);
-  controls.target.set(0,0,0);
-  controls.enableDamping=true;
-  controls.dampingFactor=.075;
-  controls.minDistance=9;
-  controls.maxDistance=27;
-  controls.minPolarAngle=.12;
-  controls.maxPolarAngle=1.38;
-  controls.enablePan=true;
-  controls.update();
+  container.appendChild(renderer.domElement);
+  scene.add(new THREE.AmbientLight(0xffffff,0.75));
+  const light=new THREE.DirectionalLight(0xffffff,0.85);
+  light.position.set(6,14,8); light.castShadow=true;
+  light.shadow.mapSize.set(1024,1024); scene.add(light);
   raycaster=new THREE.Raycaster();
-  dragPlane=new THREE.Plane(new THREE.Vector3(0,1,0),-.35);
-  scene.add(new THREE.HemisphereLight(0xeaf7ff,0x35415f,2.0));
-  const key=new THREE.DirectionalLight(0xffffff,3.0);
-  key.position.set(-5,13,7); key.castShadow=true;
-  key.shadow.mapSize.set(2048,2048);
-  key.shadow.camera.left=-10; key.shadow.camera.right=10;
-  key.shadow.camera.top=12; key.shadow.camera.bottom=-12;
-  key.shadow.bias=-.0002;
-  scene.add(key);
-  const fill=new THREE.DirectionalLight(0x9dcaff,.8);
-  fill.position.set(7,8,-8); scene.add(fill);
-  window.addEventListener('resize',onResize);
-  renderer.domElement.addEventListener('pointerdown',onPointerDown);
-  renderer.domElement.addEventListener('pointermove',onPointerMove);
+  dragPlane=new THREE.Plane(new THREE.Vector3(0,1,0),-0.7);
+  const dom=renderer.domElement;
+  dom.addEventListener('pointerdown',onPointerDown);
+  window.addEventListener('pointermove',onPointerMove);
   window.addEventListener('pointerup',onPointerUp);
   window.addEventListener('pointercancel',onPointerUp);
+  window.addEventListener('resize',onResize);
+  $('restart').addEventListener('click',()=>initLevel(currentLevel));
   $('pause').addEventListener('click',togglePause);
-  $('restart').addEventListener('click',()=>loadLevel(levelIndex));
-  $('overlay-action').addEventListener('click',overlayAction);
-  document.querySelectorAll('.tool').forEach(b=>b.addEventListener('click',()=>useTool(b.dataset.tool)));
-  loadLevel(0);
-  animate();
+  $('overlay-action').addEventListener('click',nextAction);
+  initLevel(0); animate();
 }
-function onResize(){
-  camera.aspect=innerWidth/innerHeight;
-  camera.fov=innerWidth<600?49:43;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth,innerHeight);
+function createTextSprite(value) {
+  const c=document.createElement('canvas'); c.width=128; c.height=128;
+  const ctx=c.getContext('2d');
+  ctx.font='bold 72px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.lineWidth=10; ctx.strokeStyle='#0f172a'; ctx.fillStyle='#fff';
+  ctx.strokeText(String(value),64,64); ctx.fillText(String(value),64,64);
+  const texture=new THREE.CanvasTexture(c);
+  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false}));
+  sprite.scale.set(0.85,0.85,1); return sprite;
 }
-function clearGroup(group){
-  while(group.children.length){
-    const o=group.children.pop();
-    o.traverse?.(n=>{if(n.geometry)n.geometry.dispose();if(n.material){if(Array.isArray(n.material))n.material.forEach(m=>m.dispose());else n.material.dispose();}});
+function initLevel(index) {
+  currentLevel=index%LEVELS.length; levelData=cloneLevel(currentLevel);
+  isGameOver=false; isPaused=false;
+  $('overlay').classList.add('hidden');
+  $('level').textContent=String(currentLevel+1);
+  if(boardGroup) scene.remove(boardGroup);
+  if(blocksGroup) scene.remove(blocksGroup);
+  boardGroup=new THREE.Group(); blocksGroup=new THREE.Group();
+  scene.add(boardGroup,blocksGroup); activeBlocks=[]; gateMeshes=[];
+  const bw=levelData.cols*CELL_SIZE, bh=levelData.rows*CELL_SIZE;
+  const base=new THREE.Mesh(new THREE.BoxGeometry(bw+0.8,0.5,bh+0.8),
+    new THREE.MeshStandardMaterial({color:0x334155,roughness:0.7}));
+  base.position.y=-0.3; base.receiveShadow=true; boardGroup.add(base);
+  for(let y=0;y<levelData.rows;y++) for(let x=0;x<levelData.cols;x++) {
+    const blocked=levelData.blocked.some(v=>v.x===x&&v.y===y);
+    const p=gridToWorld(x,y);
+    const tile=new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE*0.94,blocked?0.75:0.08,CELL_SIZE*0.94),
+      new THREE.MeshStandardMaterial({color:blocked?0x1e293b:0x64748b,roughness:0.8}));
+    tile.position.set(p.x,blocked?0.25:-0.02,p.z); tile.receiveShadow=true; boardGroup.add(tile);
   }
-}
-function makeMat(color,roughness=.55,metalness=0){
-  return new THREE.MeshStandardMaterial({color,roughness,metalness});
-}
-function buildBoard(){
-  const board=new THREE.Group(); scene.add(board);
-  const base=new THREE.Mesh(new THREE.BoxGeometry(6.55,.45,8.55),makeMat(0x25314d,.8));
-  base.position.set(0,-.42,0);base.receiveShadow=true;board.add(base);
-  const tileMat=makeMat(0x425579,.82);
-  for(let z=0;z<ROWS;z++)for(let x=0;x<COLS;x++)if(shapeCell(x,z)){
-    const tile=new THREE.Mesh(new THREE.BoxGeometry(.96,.16,.96),tileMat);
-    tile.position.set(worldX(x),-.12,worldZ(z));tile.receiveShadow=true;tile.castShadow=true;board.add(tile);
-    const inset=new THREE.Mesh(new THREE.BoxGeometry(.86,.018,.86),makeMat(0x566b91,.9));
-    inset.position.set(worldX(x),-.025,worldZ(z));board.add(inset);
-  }
-  const railMat=makeMat(0x1e2c49,.65);
-  const edge=(x,z,w,d)=>{
-    const m=new THREE.Mesh(new THREE.BoxGeometry(w,.58,d),railMat);
-    m.position.set(x,.12,z);m.castShadow=true;m.receiveShadow=true;board.add(m);
-  };
-  // Thick, rounded-looking frame rails around the three board chambers.
-  edge(0,-4.08,5.25,.48); edge(0,4.08,5.25,.48);
-  edge(-3.08,-.5,.48,4.55); edge(3.08,-.5,.48,4.55);
-  edge(0,1.98,3.55,.42); edge(0,-2.0,6.35,.34);
-  return board;
-}
-function gateTexture(text,color){
-  const c=document.createElement('canvas');c.width=256;c.height=128;
-  const g=c.getContext('2d');
-  const grad=g.createLinearGradient(0,0,0,128);
-  grad.addColorStop(0,'#a8f4ff');grad.addColorStop(1,'#29aeea');
-  g.fillStyle=grad;g.fillRect(0,0,256,128);
-  g.strokeStyle='rgba(255,255,255,.8)';g.lineWidth=7;g.strokeRect(5,5,246,118);
-  g.fillStyle='#153f73';g.font='bold 76px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(String(text),128,66);
-  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;
-  return new THREE.MeshBasicMaterial({map:tex,transparent:true,side:THREE.DoubleSide});
-}
-function makeGateMesh(g){
-  const group=new THREE.Group();
-  const panelMat=new THREE.MeshStandardMaterial({color:0x42d8fa,transparent:true,opacity:.8,roughness:.25,metalness:.1,emissive:0x0b6d9c,emissiveIntensity:.3});
-  let x=0,z=0,w=1.8,d=.18;
-  if(g.side==='top'){x=worldX(g.x+g.span/2-.5);z=-4.0;w=g.span*.95;}
-  if(g.side==='bottom'){x=worldX(g.x+g.span/2-.5);z=4.0;w=g.span*.95;}
-  if(g.side==='left'){x=-3.0;z=worldZ(g.z+g.span/2-.5);w=.18;d=g.span*.95;}
-  if(g.side==='right'){x=3.0;z=worldZ(g.z+g.span/2-.5);w=.18;d=g.span*.95;}
-  if(g.side==='middle'){x=worldX(g.x);z=g.id==='middle-a'?.25:1.05;w=.88;d=.18;}
-  const panel=new THREE.Mesh(new THREE.BoxGeometry(w,.14,d),panelMat);
-  panel.position.set(x,.28,z);panel.castShadow=true;group.add(panel);
-  const label=new THREE.Mesh(new THREE.PlaneGeometry(Math.max(.5,w*.8),.34),gateTexture(g.count));
-  label.rotation.x=-Math.PI/2;label.position.set(x,.37,z);group.add(label);
-  scene.add(group);g.mesh=group;
-}
-function makeBlock(data){
-  const group=new THREE.Group();
-  const color=PALETTE[data.color]??0x35d7f4;
-  const bodyMat=makeMat(color,.38,.02);
-  const body=new THREE.Mesh(new THREE.BoxGeometry(data.w*.9,.48,data.h*.94),bodyMat);
-  body.position.y=.32;body.castShadow=true;body.receiveShadow=true;group.add(body);
-  const side=new THREE.Mesh(new THREE.BoxGeometry(data.w*.92,.12,data.h*.96),makeMat(new THREE.Color(color).multiplyScalar(.68),.55));
-  side.position.y=.12;group.add(side);
-  const studMat=makeMat(new THREE.Color(color).multiplyScalar(1.13),.32);
-  for(let ix=0;ix<2;ix++)for(let iz=0;iz<4;iz++){
-    const stud=new THREE.Mesh(new THREE.CylinderGeometry(.115,.12,.105,16),studMat);
-    stud.position.set((ix-.5)*data.w*.48,.615,(iz-1.5)*data.h*.215);
-    stud.castShadow=true;group.add(stud);
-  }
-  group.position.set(worldX(data.x+(data.w-1)/2),0,worldZ(data.z+(data.h-1)/2));
-  group.userData.block=data;
-  group.traverse(o=>{if(o.isMesh)o.userData.block=data;});
-  scene.add(group);
-  data.mesh=group;
-  return data;
-}
-function loadLevel(index){
-  levelIndex=index%LEVELS.length;
-  levelData=cloneLevel(levelIndex);
-  seconds=levelData.seconds;paused=false;selected=null;exitCandidate=null;dragPointer=null;
-  blocks.forEach(b=>scene.remove(b.mesh));gates.forEach(g=>scene.remove(g.mesh));
-  if(window.boardGroup)scene.remove(window.boardGroup);
-  window.boardGroup=buildBoard();
-  blocks=levelData.blocks.map(b=>makeBlock(b));
-  gates=levelData.gates;
-  gates.forEach(makeGateMesh);
-  $('level').textContent=String(levelIndex+1);
-  $('coins').textContent=String(coins);
-  hideOverlay();updateHUD();startTimer();
-}
-function startTimer(){
-  clearInterval(timerId);
-  timerId=setInterval(()=>{
-    if(paused)return;
-    seconds=Math.max(0,seconds-1);updateHUD();
-    if(seconds===0){clearInterval(timerId);showOverlay('时间到，太遗憾了！','再试一次，找到可以通往出口的积木。','重新开始',()=>loadLevel(levelIndex));}
+  const thick=0.35, height=0.75, wallMat=new THREE.MeshStandardMaterial({color:0x1e293b});
+  const borders=[
+    {w:bw+thick*2,d:thick,x:0,z:-bh/2-thick/2},
+    {w:bw+thick*2,d:thick,x:0,z:bh/2+thick/2},
+    {w:thick,d:bh,x:-bw/2-thick/2,z:0},
+    {w:thick,d:bh,x:bw/2+thick/2,z:0}
+  ];
+  borders.forEach(b=>{
+    const m=new THREE.Mesh(new THREE.BoxGeometry(b.w,height,b.d),wallMat);
+    m.position.set(b.x,0.25,b.z); m.castShadow=true; boardGroup.add(m);
+  });
+  levelData.gates.forEach(gate=>{
+    const group=new THREE.Group(), color=COLORS[gate.color];
+    const mat=new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:0.25});
+    let mesh,pos;
+    if(gate.side==='top'||gate.side==='bottom') {
+      pos=gridToWorld(gate.pos,gate.side==='top'?-0.45:levelData.rows-0.55,gate.len,1);
+      mesh=new THREE.Mesh(new THREE.BoxGeometry(gate.len*CELL_SIZE*0.95,0.82,0.42),mat);
+    } else {
+      pos=gridToWorld(gate.side==='left'?-0.45:levelData.cols-0.55,gate.pos,1,gate.len);
+      mesh=new THREE.Mesh(new THREE.BoxGeometry(0.42,0.82,gate.len*CELL_SIZE*0.95),mat);
+    }
+    mesh.position.set(pos.x,0.3,pos.z); group.add(mesh);
+    const sprite=createTextSprite(gate.count); sprite.position.set(pos.x,0.95,pos.z); group.add(sprite);
+    boardGroup.add(group); gateMeshes.push({gate,mesh,sprite,group});
+  });
+  levelData.blocks.forEach((b,id)=>{
+    const group=new THREE.Group();
+    const mat=new THREE.MeshStandardMaterial({color:COLORS[b.color],roughness:0.3,metalness:0.05});
+    const body=new THREE.Mesh(new THREE.BoxGeometry(b.w*CELL_SIZE-0.08,0.65,b.h*CELL_SIZE-0.08),mat);
+    body.position.y=0.325; body.castShadow=true; body.receiveShadow=true; group.add(body);
+    const studGeo=new THREE.CylinderGeometry(0.22,0.22,0.14,16);
+    for(let sx=0;sx<b.w;sx++) for(let sz=0;sz<b.h;sz++) {
+      const stud=new THREE.Mesh(studGeo,mat);
+      stud.position.set((sx-(b.w-1)/2)*CELL_SIZE,0.7,(sz-(b.h-1)/2)*CELL_SIZE);
+      stud.castShadow=true; group.add(stud);
+    }
+    group.position.copy(gridToWorld(b.x,b.y,b.w,b.h)); blocksGroup.add(group);
+    const obj={...b,id,mesh:group}; body.userData.block=obj; activeBlocks.push(obj);
+  });
+  clearInterval(timerInterval); timeLeft=levelData.time; updateTimerUI();
+  timerInterval=setInterval(()=>{
+    if(isGameOver||isPaused)return;
+    timeLeft--; updateTimerUI(); if(timeLeft<=0)endGame(false);
   },1000);
 }
-function updateHUD(){
-  const m=Math.floor(seconds/60),s=seconds%60;
-  $('time').textContent=`${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+function updateTimerUI() {
+  const m=String(Math.floor(timeLeft/60)).padStart(2,'0');
+  const s=String(timeLeft%60).padStart(2,'0');
+  $('time').textContent=m+':'+s;
 }
-function showOverlay(title,body,button,action){
-  $('overlay-title').textContent=title;$('overlay-text').textContent=body;
-  $('overlay-action').textContent=button;$('overlay').classList.remove('hidden');
-  overlayAction.current=action;
+function isCellOccupied(x,y,ignore) {
+  if(x<0||y<0||x>=levelData.cols||y>=levelData.rows)return true;
+  if(levelData.blocked.some(v=>v.x===x&&v.y===y))return true;
+  return activeBlocks.some(b=>b!==ignore&&x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h);
 }
-function hideOverlay(){$('overlay').classList.add('hidden');overlayAction.current=null;}
-function overlayAction(){const fn=overlayAction.current;if(fn)fn();else{paused=false;hideOverlay();}}
-overlayAction.current=null;
-function togglePause(){
-  if($('overlay').classList.contains('hidden')){
-    paused=true;showOverlay('暂停','相机可以旋转，双指可以缩放和平移。','继续游戏',()=>{paused=false;hideOverlay();});
-  }else{paused=false;hideOverlay();}
-}
-function cellKey(x,z){return x+','+z;}
-function occupiedByOther(x,z,ignore){
-  return blocks.some(b=>b!==ignore&&x>=b.x&&x<b.x+b.w&&z>=b.z&&z<b.z+b.h);
-}
-function canPlace(b,x,z){
-  for(let dz=0;dz<b.h;dz++)for(let dx=0;dx<b.w;dx++){
-    const cx=x+dx,cz=z+dz;
-    if(!shapeCell(cx,cz)||occupiedByOther(cx,cz,b))return false;
-  }
+function canPlaceAt(block,nx,ny) {
+  for(let dx=0;dx<block.w;dx++)for(let dy=0;dy<block.h;dy++)
+    if(isCellOccupied(nx+dx,ny+dy,block))return false;
   return true;
 }
-function gateFor(b,x,z){
-  const centerX=x+(b.w-1)/2,centerZ=z+(b.h-1)/2;
-  const candidates=[];
-  if(z<0)candidates.push(gates.find(g=>g.side==='top'&&centerX>=g.x-.15&&centerX<=g.x+g.span-.85));
-  if(z+b.h>ROWS)candidates.push(gates.find(g=>g.side==='bottom'&&centerX>=g.x-.15&&centerX<=g.x+g.span-.85));
-  if(x<0)candidates.push(gates.find(g=>g.side==='left'&&centerZ>=g.z-.15&&centerZ<=g.z+g.span-.85));
-  if(x+b.w>COLS)candidates.push(gates.find(g=>g.side==='right'&&centerZ>=g.z-.15&&centerZ<=g.z+g.span-.85));
-  if(z>=4&&z<6&&centerX>=1.8&&centerX<=3.2)candidates.push(gates.find(g=>g.side==='middle'&&g.count>0&&Math.round(centerX)===g.x));
-  return candidates.find(g=>g&&g.count>0&&(g.color==='cyan'||g.color===b.color));
-}
-function updateBlockPosition(b,x,z){
-  b.x=x;b.z=z;
-  b.mesh.position.set(worldX(x+(b.w-1)/2),0,worldZ(z+(b.h-1)/2));
-}
-function pointerToBoard(e){
-  const rect=renderer.domElement.getBoundingClientRect();
-  const p=new THREE.Vector2(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);
-  raycaster.setFromCamera(p,camera);
-  const hit=new THREE.Vector3();
-  if(raycaster.ray.intersectPlane(dragPlane,hit))return hit;
-  return null;
-}
-function onPointerDown(e){
-  pointerIds.add(e.pointerId);
-  if(pointerIds.size>1){
-    if(selected){selected.mesh.position.y=0;selected=null;dragPointer=null;exitCandidate=null;}
-    controls.enabled=true;return;
+function checkGateExit(block) {
+  for(const gm of gateMeshes) {
+    const g=gm.gate; if(g.count<=0)continue;
+    if(g.color!==block.color&&g.color!=='cyan')continue;
+    let aligned=false;
+    if(g.side==='top'&&block.y===0) aligned=block.x>=g.pos&&block.x+block.w<=g.pos+g.len;
+    if(g.side==='bottom'&&block.y+block.h===levelData.rows) aligned=block.x>=g.pos&&block.x+block.w<=g.pos+g.len;
+    if(g.side==='left'&&block.x===0) aligned=block.y>=g.pos&&block.y+block.h<=g.pos+g.len;
+    if(g.side==='right'&&block.x+block.w===levelData.cols) aligned=block.y>=g.pos&&block.y+block.h<=g.pos+g.len;
+    if(aligned){eliminateBlock(block,gm);return true;}
   }
-  if(paused||!$('overlay').classList.contains('hidden'))return;
-  const rect=renderer.domElement.getBoundingClientRect();
-  const p=new THREE.Vector2(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);
-  raycaster.setFromCamera(p,camera);
-  const hits=raycaster.intersectObjects(blocks.map(b=>b.mesh),true);
+  return false;
+}
+function spawnParticles(position,color) {
+  const geo=new THREE.BoxGeometry(0.22,0.22,0.22), mat=new THREE.MeshStandardMaterial({color});
+  for(let i=0;i<18;i++) {
+    const mesh=new THREE.Mesh(geo,mat); mesh.position.copy(position); mesh.position.y+=0.4; scene.add(mesh);
+    particles.push({mesh,velocity:new THREE.Vector3((Math.random()-0.5)*6,Math.random()*5+2,(Math.random()-0.5)*6),life:0.6});
+  }
+}
+function eliminateBlock(block,gm) {
+  spawnParticles(block.mesh.position,COLORS[block.color]);
+  blocksGroup.remove(block.mesh); activeBlocks=activeBlocks.filter(b=>b!==block); selectedBlock=null;
+  gm.gate.count--; gm.group.remove(gm.sprite);
+  gm.sprite=null;
+  if(gm.gate.count>0) {
+    gm.sprite=createTextSprite(gm.gate.count);
+    gm.sprite.position.set(gm.mesh.position.x,0.95,gm.mesh.position.z); gm.group.add(gm.sprite);
+  } else {gm.mesh.material.color.setHex(0x475569);gm.mesh.material.emissiveIntensity=0;}
+  if(activeBlocks.length===0)endGame(true);
+}
+function endGame(win) {
+  isGameOver=true; clearInterval(timerInterval);
+  $('overlay-title').textContent=win?'恭喜过关！':'时间到！';
+  $('overlay-text').textContent=win?'剩余时间 '+timeLeft+' 秒':'未能在规定时间内清空积木';
+  $('overlay-action').textContent=win?'下一关':'再试一次';
+  $('overlay-action').dataset.win=win?'1':'0';
+  $('overlay').classList.remove('hidden');
+}
+function nextAction(){initLevel($('overlay-action').dataset.win==='1'?currentLevel+1:currentLevel);}
+function togglePause() {
+  if(isGameOver)return;
+  isPaused=!isPaused;
+  $('overlay-title').textContent='暂停';
+  $('overlay-text').textContent='游戏已暂停';
+  $('overlay-action').textContent='继续游戏';
+  $('overlay-action').dataset.win='pause';
+  $('overlay').classList.toggle('hidden',!isPaused);
+}
+function updatePointer(e) {
+  const r=renderer.domElement.getBoundingClientRect();
+  const mouse=new THREE.Vector2(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1);
+  raycaster.setFromCamera(mouse,camera);
+}
+function onPointerDown(e) {
+  if(isGameOver||isPaused)return;
+  updatePointer(e);
+  const meshes=activeBlocks.map(b=>b.mesh.children[0]);
+  const hits=raycaster.intersectObjects(meshes,false);
   if(!hits.length)return;
-  selected=hits[0].object.userData.block;
-  if(!selected)return;
-  dragPointer=e.pointerId;exitCandidate=null;controls.enabled=false;
-  selected.mesh.position.y=.16;
-  const point=pointerToBoard(e);
-  if(point){selected.dragOffsetX=selected.mesh.position.x-point.x;selected.dragOffsetZ=selected.mesh.position.z-point.z;}
+  selectedBlock=hits[0].object.userData.block;
+  selectedBlock.mesh.position.y=0.15;
+  const point=new THREE.Vector3();
+  if(raycaster.ray.intersectPlane(dragPlane,point))dragOffset.subVectors(selectedBlock.mesh.position,point);
   renderer.domElement.setPointerCapture?.(e.pointerId);
 }
-function onPointerMove(e){
-  if(!selected||e.pointerId!==dragPointer||paused)return;
-  const point=pointerToBoard(e);if(!point)return;
-  const b=selected;
-  const x=Math.round(point.x+b.dragOffsetX-worldX(0)-(b.w-1)/2);
-  const z=Math.round(point.z+b.dragOffsetZ-worldZ(0)-(b.h-1)/2);
-  const gate=gateFor(b,x,z);
-  if(gate){exitCandidate=gate;b.mesh.position.set(worldX(x+(b.w-1)/2),.2,worldZ(z+(b.h-1)/2));return;}
-  exitCandidate=null;
-  if(canPlace(b,x,z))updateBlockPosition(b,x,z);
-}
-function onPointerUp(e){
-  pointerIds.delete(e.pointerId);
-  if(selected&&e.pointerId===dragPointer){
-    const b=selected;selected=null;dragPointer=null;b.mesh.position.y=0;
-    if(exitCandidate){removeBlock(b,exitCandidate);exitCandidate=null;}
+function onPointerMove(e) {
+  if(!selectedBlock||isGameOver||isPaused)return;
+  updatePointer(e);
+  const point=new THREE.Vector3();
+  if(!raycaster.ray.intersectPlane(dragPlane,point))return;
+  const target=point.add(dragOffset);
+  const ox=-(levelData.cols*CELL_SIZE)/2, oz=-(levelData.rows*CELL_SIZE)/2;
+  const gx=Math.max(0,Math.min(levelData.cols-selectedBlock.w,Math.round((target.x-ox)/CELL_SIZE-selectedBlock.w/2)));
+  const gy=Math.max(0,Math.min(levelData.rows-selectedBlock.h,Math.round((target.z-oz)/CELL_SIZE-selectedBlock.h/2)));
+  while(selectedBlock.x!==gx) {
+    const nx=selectedBlock.x+Math.sign(gx-selectedBlock.x);
+    if(canPlaceAt(selectedBlock,nx,selectedBlock.y))selectedBlock.x=nx;else break;
   }
-  if(pointerIds.size===0)controls.enabled=true;
-}
-function removeBlock(b,gate){
-  scene.remove(b.mesh);blocks=blocks.filter(x=>x!==b);
-  gate.count=Math.max(0,gate.count-1);
-  scene.remove(gate.mesh);makeGateMesh(gate);
-  coins+=5;$('coins').textContent=String(coins);
-  if(blocks.length===0){
-    clearInterval(timerId);
-    showOverlay('恭喜通过！','所有积木都已找到出口。','下一关',()=>loadLevel(levelIndex+1));
+  while(selectedBlock.y!==gy) {
+    const ny=selectedBlock.y+Math.sign(gy-selectedBlock.y);
+    if(canPlaceAt(selectedBlock,selectedBlock.x,ny))selectedBlock.y=ny;else break;
   }
+  selectedBlock.mesh.position.copy(gridToWorld(selectedBlock.x,selectedBlock.y,selectedBlock.w,selectedBlock.h));
+  checkGateExit(selectedBlock);
 }
-function useTool(name){
-  if(paused)return;
-  if(name==='freeze'){seconds+=10;updateHUD();$('overlay-text').textContent='时间奖励 +10 秒';return;}
-  if(name==='hint'){
-    const b=blocks.find(b=>gates.some(g=>g.count>0&&(g.color==='cyan'||g.color===b.color)));
-    if(b){b.mesh.scale.setScalar(1.12);setTimeout(()=>b.mesh.scale.setScalar(1),650);}
-    return;
-  }
-  if(name==='clear'){
-    const b=blocks.find(b=>gates.some(g=>g.count>0&&(g.color==='cyan'||g.color===b.color)));
-    const g=b&&gates.find(g=>g.count>0&&(g.color==='cyan'||g.color===b.color));
-    if(b&&g)removeBlock(b,g);
-    return;
-  }
-  if(name==='shuffle'){loadLevel(levelIndex);}
+function onPointerUp() {
+  if(selectedBlock){selectedBlock.mesh.position.y=0;selectedBlock=null;}
 }
-function animate(){
+function onResize() {
+  if(!renderer||!camera)return;
+  const c=$('game'); camera.aspect=c.clientWidth/c.clientHeight; camera.updateProjectionMatrix();
+  renderer.setSize(c.clientWidth,c.clientHeight);
+}
+let lastTime=performance.now();
+function animate() {
   requestAnimationFrame(animate);
-  const dt=Math.min(clock.getDelta(),.04);
-  controls.update();
+  const now=performance.now(),dt=Math.min((now-lastTime)/1000,0.05);lastTime=now;
+  for(let i=particles.length-1;i>=0;i--) {
+    const p=particles[i];p.life-=dt;p.velocity.y-=15*dt;p.mesh.position.addScaledVector(p.velocity,dt);
+    p.mesh.rotation.x+=6*dt;p.mesh.rotation.y+=6*dt;p.mesh.scale.setScalar(Math.max(0,p.life/0.6));
+    if(p.life<=0){scene.remove(p.mesh);particles.splice(i,1);}
+  }
   renderer.render(scene,camera);
 }
-init();
+initThree();
